@@ -296,11 +296,10 @@ The frontend provides a form to create events and a list to fetch them again.
 The backend's SQLite database is stored on the `sqlite-pvc` claim mounted at
 `/data`.
 
-The GitHub Actions workflow builds and pushes both images on `main`, then
-deploys them through a self-hosted runner connected to the local Kubernetes
-cluster. Configure the repository secrets `DOCKERHUB_USERNAME` and
-`DOCKERHUB_TOKEN`, and register a self-hosted runner on a machine with
-`kubectl` access to the target cluster before enabling deployment.
+The Lab 7 GitHub Actions workflow builds and pushes both images on `main` and
+deploys Terraform modules through the separately labelled self-hosted runners
+described below. The commands above remain available for manual Lab 6
+deployment.
 
 ### Lab 6 Reflection
 
