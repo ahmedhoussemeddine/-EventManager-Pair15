@@ -329,3 +329,117 @@ process; it does not replace other container and host security controls.
 machine can use that machine's Docker Desktop Kubernetes context and
 credentials. A GitHub-hosted runner is outside the local network and cannot
 normally reach the developer's local cluster.
+
+## 12. Terraform & GitOps Deployment (Lab 7)
+
+The Terraform root module provisions the backend, its SQLite PVC, and the
+frontend in the `docker-desktop` Kubernetes context. The backend is exposed
+inside its cluster at `backend-service:8000`; the frontend `LoadBalancer`
+listens on `http://localhost`. For a two-laptop deployment, Laptop A runs the
+backend and Laptop B runs the frontend. Set the repository variable
+`API_BASE_URL` to `http://<LAPTOP_A_IP>:8000` using Laptop A's reachable LAN or
+Tailscale IP. This must be configured before the frontend runner deploys.
+
+### Install and verify tools on Windows
+
+Install Terraform and tfsec with Chocolatey or Scoop if they are not already
+installed:
+
+```powershell
+choco install terraform
+choco install tfsec
+# Or use: scoop install terraform; scoop install tfsec
+terraform -version
+tfsec --version
+```
+
+Install Docker Desktop and `kubectl`, then enable Kubernetes in Docker Desktop
+Settings → Kubernetes → Enable Kubernetes. Confirm the local context:
+
+```powershell
+kubectl config current-context
+kubectl cluster-info
+kubectl get nodes -o wide
+```
+
+The current context must be `docker-desktop`. Keep Docker Desktop running while
+Terraform or the self-hosted runner manages the cluster.
+
+### Configure GitHub Actions
+
+In the repository's Settings → Secrets and variables → Actions, create these
+repository secrets:
+
+* `DOCKERHUB_USERNAME` — the Docker Hub account that can push both images.
+* `DOCKERHUB_TOKEN` — a Docker Hub access token (not a password).
+
+Add the `API_BASE_URL` repository variable with Laptop A's reachable address.
+Do not commit either the Docker Hub token or Terraform state.
+
+Register one Windows self-hosted runner on each laptop from Settings → Actions
+→ Runners → New self-hosted runner. Use the temporary registration token shown
+by GitHub and assign the matching label:
+
+```powershell
+# Laptop A
+.\config.cmd --url https://github.com/ahmedhoussemeddine/-EventManager-Pair15 --token <TEMPORARY_TOKEN> --labels self-hosted,backend-server
+
+# Laptop B (use its own downloaded runner and temporary token)
+.\config.cmd --url https://github.com/ahmedhoussemeddine/-EventManager-Pair15 --token <TEMPORARY_TOKEN> --labels self-hosted,frontend-server
+
+.\run.cmd
+```
+
+Each runner must run as the same Windows account that has Docker Desktop
+Kubernetes access. The workflow stores each laptop's Terraform state under
+`%USERPROFILE%\.terraform-state`, outside the clean checkout directory, so
+subsequent runs can update rather than recreate the resources.
+
+### Run Terraform locally
+
+Set `api_base_url` to Laptop A's IP when running the frontend from Laptop B.
+Set the image variables to images already pushed to Docker Hub before planning:
+
+```powershell
+$env:TF_VAR_backend_image = "your-dockerhub-user/eventmanager-backend:latest"
+$env:TF_VAR_frontend_image = "your-dockerhub-user/eventmanager-frontend:latest"
+terraform init
+terraform fmt -check -recursive
+terraform validate
+tfsec .
+terraform plan -var="api_base_url=http://<LAPTOP_A_IP>:8000"
+terraform apply -var="api_base_url=http://<LAPTOP_A_IP>:8000"
+terraform state list
+terraform state show module.backend.kubernetes_deployment.backend_deployment
+```
+
+On a push to `main`, the workflow runs formatting, validation, and tfsec,
+builds and pushes immutable commit-tagged backend/frontend images, then uses
+the `backend-server` and `frontend-server` runners to apply their respective
+Terraform modules. Cross-laptop access also requires Laptop A's firewall to
+allow inbound TCP port 8000 and both laptops to be on a mutually reachable
+network. Because the backend Service is intentionally `ClusterIP`, keep this
+port-forward running in a separate PowerShell window on Laptop A after the
+backend deployment:
+
+```powershell
+kubectl port-forward --address 0.0.0.0 service/backend-service 8000:8000
+```
+
+This exposes the service on Laptop A's network interfaces; allow inbound TCP
+8000 in Windows Firewall only for the trusted peer network.
+
+To remove resources deployed by GitHub Actions, run the matching destroy on
+each laptop so Terraform uses that laptop's persistent state:
+
+```powershell
+# Laptop A
+terraform init -reconfigure -backend-config="path=$env:USERPROFILE\.terraform-state\eventmanager-backend.tfstate"
+terraform destroy -auto-approve -target=module.backend
+
+# Laptop B
+terraform init -reconfigure -backend-config="path=$env:USERPROFILE\.terraform-state\eventmanager-frontend.tfstate"
+terraform destroy -auto-approve -target=module.frontend
+```
+
+Verify teardown with `kubectl get pods,services,pvc`.

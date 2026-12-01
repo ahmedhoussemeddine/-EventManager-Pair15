@@ -21,6 +21,7 @@ spec:
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
+        fsGroup: 1000
 
       containers:
         - name: backend
@@ -30,6 +31,10 @@ spec:
 
           ports:
             - containerPort: 8000
+
+          env:
+            - name: SQLITE_DATA_DIR
+              value: /data
 
           livenessProbe:
             httpGet:

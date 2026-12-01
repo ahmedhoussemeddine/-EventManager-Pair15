@@ -13,3 +13,12 @@ events.db
 
 .vscode/
 .idea/
+
+# Terraform state and local secrets
+.terraform/
+terraform.tfstate
+terraform.tfstate.backup
+*.tfstate
+*.tfstate.backup
+*.tfvars
+*.tfvars.json

@@ -1,5 +1,12 @@
 FROM python:3.10-slim
+
 WORKDIR /app
-COPY index.html server.py ./
+
+COPY ./index.html ./server.py ./
+RUN useradd --uid 1000 --create-home appuser && chown -R appuser:appuser /app
+
+USER 1000
+
 EXPOSE 80
+
 CMD ["python", "server.py"]

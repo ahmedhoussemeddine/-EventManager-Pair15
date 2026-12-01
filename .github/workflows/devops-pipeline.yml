@@ -1,21 +1,51 @@
-
-name: Event Manager DevOps Pipeline
+name: Terraform GitOps Pipeline
 
 on:
   push:
     branches:
       - main
+  pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  lint-and-sec:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+
+      - name: Install tfsec
+        run: |
+          curl -sSfL -o tfsec.tar.gz https://github.com/aquasecurity/tfsec/releases/download/v1.28.14/tfsec_1.28.14_linux_amd64.tar.gz
+          curl -sSfL -o tfsec_checksums.txt https://github.com/aquasecurity/tfsec/releases/download/v1.28.14/tfsec_1.28.14_checksums.txt
+          grep ' tfsec_1.28.14_linux_amd64.tar.gz$' tfsec_checksums.txt | sha256sum --check
+          tar -xzf tfsec.tar.gz tfsec
+          sudo install -m 0755 tfsec /usr/local/bin/tfsec
+
+      - name: Terraform format check
+        run: terraform fmt -check -recursive
+
+      - name: Terraform validate
+        run: |
+          terraform init -backend=false
+          terraform validate
+
+      - name: Static security scan
+        run: tfsec .
+
   build-and-push-backend:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
 
       - name: Set up Docker Buildx
@@ -41,7 +71,7 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
 
       - name: Set up Docker Buildx
@@ -63,43 +93,57 @@ jobs:
             ${{ secrets.DOCKERHUB_USERNAME }}/eventmanager-frontend:latest
             ${{ secrets.DOCKERHUB_USERNAME }}/eventmanager-frontend:${{ github.sha }}
 
-  deploy:
-    needs:
-      - build-and-push-backend
-      - build-and-push-frontend
+  deploy-backend:
+    runs-on: [self-hosted, backend-server]
     if: github.ref == 'refs/heads/main'
-    runs-on: self-hosted
-
+    needs:
+      - lint-and-sec
+      - build-and-push-backend
+    env:
+      TF_VAR_backend_image: ${{ secrets.DOCKERHUB_USERNAME }}/eventmanager-backend:${{ github.sha }}
     steps:
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Check Kubernetes
-        run: kubectl cluster-info
-
-      - name: Kubernetes Dry Run
-        run: kubectl apply --dry-run=client -f k8s/
-
-      - name: Apply Kubernetes Manifests
-        run: kubectl apply -f k8s/
-
-      - name: Update Backend and Frontend Images
-        env:
-          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-          IMAGE_TAG: ${{ github.sha }}
+      - name: Prepare persistent Terraform state
         shell: pwsh
         run: |
-          $backendImage = "$($env:DOCKERHUB_USERNAME)/eventmanager-backend:$($env:IMAGE_TAG)"
-          $frontendImage = "$($env:DOCKERHUB_USERNAME)/eventmanager-frontend:$($env:IMAGE_TAG)"
+          $stateDirectory = Join-Path $env:USERPROFILE ".terraform-state"
+          New-Item -ItemType Directory -Force -Path $stateDirectory | Out-Null
+          "TF_STATE_PATH=$(Join-Path $stateDirectory 'eventmanager-backend.tfstate')" >> $env:GITHUB_ENV
 
-          kubectl set image deployment/backend-deployment backend=$backendImage
-          kubectl set image deployment/frontend-deployment frontend=$frontendImage
+      - name: Initialize Terraform
+        shell: pwsh
+        run: terraform init "-backend-config=path=$env:TF_STATE_PATH"
 
-      - name: Restart Deployments
-        run: kubectl rollout restart deployment/backend-deployment deployment/frontend-deployment
+      - name: Deploy backend and SQLite storage
+        shell: pwsh
+        run: terraform apply -auto-approve -target=module.backend
 
-      - name: Verify Backend
-        run: kubectl rollout status deployment/backend-deployment --timeout=180s
+  deploy-frontend:
+    runs-on: [self-hosted, frontend-server]
+    if: github.ref == 'refs/heads/main'
+    needs:
+      - lint-and-sec
+      - build-and-push-frontend
+    env:
+      TF_VAR_frontend_image: ${{ secrets.DOCKERHUB_USERNAME }}/eventmanager-frontend:${{ github.sha }}
+      TF_VAR_api_base_url: ${{ vars.API_BASE_URL }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
 
-      - name: Verify Frontend
-        run: kubectl rollout status deployment/frontend-deployment --timeout=180s
+      - name: Prepare persistent Terraform state
+        shell: pwsh
+        run: |
+          $stateDirectory = Join-Path $env:USERPROFILE ".terraform-state"
+          New-Item -ItemType Directory -Force -Path $stateDirectory | Out-Null
+          "TF_STATE_PATH=$(Join-Path $stateDirectory 'eventmanager-frontend.tfstate')" >> $env:GITHUB_ENV
+
+      - name: Initialize Terraform
+        shell: pwsh
+        run: terraform init "-backend-config=path=$env:TF_STATE_PATH"
+
+      - name: Deploy frontend
+        shell: pwsh
+        run: terraform apply -auto-approve -target=module.frontend

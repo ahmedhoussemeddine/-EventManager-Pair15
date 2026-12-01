@@ -1,13 +1,15 @@
-
 FROM python:3.10-slim
 
 WORKDIR /app
 
 COPY requirements.txt .
-
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY ./app ./app
+
+RUN mkdir -p /app/data /data && chown -R 1000:1000 /app /data
+
+USER 1000
 
 EXPOSE 8000
 
