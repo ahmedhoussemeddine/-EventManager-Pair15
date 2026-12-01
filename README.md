@@ -329,3 +329,116 @@ process; it does not replace other container and host security controls.
 machine can use that machine's Docker Desktop Kubernetes context and
 credentials. A GitHub-hosted runner is outside the local network and cannot
 normally reach the developer's local cluster.
+
+## 11. Lab 7 — Terraform Infrastructure as Code & GitOps (Student A)
+
+Terraform replaces the hand-written `k8s/` manifests with modular HCL and the pipeline
+runs on two labelled self-hosted runners (one per laptop).
+
+Student A's upstream pair repository is read-only for this account, so the Lab 7
+work is pushed to the fork `Iyed-Mak/-EventManager-Pair15` and a pull request is
+opened against `ahmedhoussemeddine/-EventManager-Pair15`. Both runners and all
+repository secrets below are configured on the fork.
+
+### 11.1 Prerequisites (each laptop)
+
+```bash
+sudo apt update && sudo apt install terraform     # or brew/choco (see lab PDF)
+tfsec --version                                   # install official binary if needed
+kubectl config current-context                    # must be docker-desktop
+```
+
+On Docker Desktop: Settings → Kubernetes → Enable Kubernetes → Apply & restart.
+On a machine without Docker Desktop, a local `kind` cluster can be used with the
+context renamed to `docker-desktop`.
+
+### 11.2 Peer-to-peer networking and CORS
+
+On Laptop A, find the address Student B will call:
+
+```bash
+ip a            # Linux | ifconfig | grep inet on macOS | ipconfig on Windows
+```
+
+`app/main.py` enables FastAPI CORS middleware with `allow_origins=["*"]`, so the
+frontend on Laptop B can call this API.
+
+### 11.3 Branch responsibilities
+
+| Branch | Owner | Files |
+| --- | --- | --- |
+| `feature/iac-backend` | Student A (you) | `modules/backend/*.tf`, `app/main.py`, `app/database.py`, `dockerfile` |
+| `feature/iac-frontend` | Student B | `modules/frontend/*.tf`, `frontend/server.py` |
+| `main` | Joint pair | `main.tf`, `variables.tf`, `outputs.tf`, `.github/workflows/devops-pipeline.yml`, `.gitignore`, this README |
+
+### 11.4 Configuration
+
+```bash
+cp terraform.tfvars.example terraform.tfvars    # git-ignored
+```
+
+CI supplies the same values via `TF_VAR_backend_image`, `TF_VAR_frontend_image`
+and `TF_VAR_laptop_a_ip` from repository secrets.
+
+### 11.5 Provisioning and state inspection (Student A)
+
+```bash
+terraform init
+terraform plan
+terraform apply -auto-approve -target=module.backend
+
+terraform state list
+terraform state show module.backend.kubernetes_deployment.backend-deployment
+```
+
+### 11.6 Security scan
+
+```bash
+tfsec .          # expect 0 critical / 0 high findings
+```
+
+The manifests enforce CPU/memory limits (`500m`/`512Mi`), non-root user `1000`,
+dropped capabilities and read-only root filesystem. Terraform state and `*.tfvars`
+are git-ignored.
+
+### 11.7 GitOps pipeline (dual runners)
+
+GitHub: Settings → Actions → Runners → New self-hosted runner (Linux x64):
+
+```bash
+# Laptop A (Student A)
+./config.sh --url https://github.com/Iyed-Mak/-EventManager-Pair15.git \
+  --token YOUR_TOKEN --labels self-hosted,backend-server
+./run.sh
+
+# Laptop B (Student B)
+./config.sh --url https://github.com/Iyed-Mak/-EventManager-Pair15.git \
+  --token YOUR_TOKEN --labels self-hosted,frontend-server
+./run.sh
+```
+
+Repository secrets on the fork: `BACKEND_IMAGE=eventmanager-backend:local`,
+`FRONTEND_IMAGE=eventmanager-frontend:local`, `LAPTOP_A_IP=172.20.10.7`.
+The locally built images are preloaded into each laptop's cluster, so no Docker Hub
+credentials are required for the self-hosted deploy jobs.
+
+`.github/workflows/devops-pipeline.yml` runs on pushes to `main`:
+`lint-and-sec` (fmt/validate/tfsec), `deploy-backend` on
+`[self-hosted, backend-server]` and `deploy-frontend` on
+`[self-hosted, frontend-server]`.
+
+### 11.8 Verification and teardown
+
+```bash
+# From Laptop A (with backend exposed on the LAN)
+curl http://LAPTOP_A_IP:8000/events/
+
+# Open http://localhost on Laptop B, create an event, and verify it is stored
+# in Laptop A's SQLite file on the sqlite-pvc volume.
+
+# Reconciliation: set backend_replicas = 3, commit, push to main.
+# The backend runner applies the change automatically.
+
+terraform destroy -auto-approve -target=module.backend
+kubectl get pods,svc,pvc
+```

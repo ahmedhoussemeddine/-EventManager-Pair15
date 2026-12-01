@@ -1,10 +1,15 @@
+import os
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 
-BACKEND_URL = "http://backend-service:8000"
+# VITE_API_BASE_URL points to Student A's laptop (Laptop A IP).
+BACKEND_URL = os.environ.get(
+    "VITE_API_BASE_URL",
+    "http://backend-service:8000",
+).rstrip("/")
 
 
 class EventManagerHandler(SimpleHTTPRequestHandler):

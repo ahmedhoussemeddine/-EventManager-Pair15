@@ -1,0 +1,6 @@
+# Copy to terraform.tfvars (git-ignored) and adjust for your pair.
+backend_image     = "your-dockerhub-user/eventmanager-backend:latest"
+frontend_image    = "your-dockerhub-user/eventmanager-frontend:latest"
+laptop_a_ip       = "192.168.1.45"
+backend_replicas  = 2
+frontend_replicas = 2

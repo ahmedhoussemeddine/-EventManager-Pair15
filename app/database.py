@@ -1,8 +1,11 @@
+import os
+
 from sqlalchemy import create_engine
 from sqlalchemy.orm import declarative_base, sessionmaker
 
 
-DATABASE_URL = "sqlite:////data/events.db"
+# Terraform sets DATABASE_URL so SQLite lives on the mounted sqlite-pvc.
+DATABASE_URL = os.environ.get("DATABASE_URL", "sqlite:///./events.db")
 
 engine = create_engine(
     DATABASE_URL,

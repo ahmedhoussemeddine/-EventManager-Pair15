@@ -1,4 +1,3 @@
-
 name: Event Manager DevOps Pipeline
 
 on:
@@ -11,95 +10,78 @@ permissions:
   contents: read
 
 jobs:
-  build-and-push-backend:
-    if: github.ref == 'refs/heads/main'
+  lint-and-sec:
+    name: Lint and security scan (GitHub Cloud)
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
+      - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Login to Docker Hub
-        uses: docker/login-action@v3
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
         with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          terraform_version: "1.9.8"
 
-      - name: Build and push backend
-        uses: docker/build-push-action@v6
+      - name: Check formatting
+        run: terraform fmt -check -recursive
+
+      - name: Initialize providers (no backend)
+        run: terraform init -backend=false
+
+      - name: Validate configuration
+        run: terraform validate
+
+      - name: Run tfsec static security analysis
+        uses: aquasecurity/tfsec-action@v1.0.3
         with:
-          context: .
-          file: ./dockerfile
-          push: true
-          tags: |
-            ${{ secrets.DOCKERHUB_USERNAME }}/eventmanager-backend:latest
-            ${{ secrets.DOCKERHUB_USERNAME }}/eventmanager-backend:${{ github.sha }}
+          soft_fail: false
 
-  build-and-push-frontend:
-    if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Login to Docker Hub
-        uses: docker/login-action@v3
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-
-      - name: Build and push frontend
-        uses: docker/build-push-action@v6
-        with:
-          context: ./frontend
-          file: ./frontend/dockerfile
-          push: true
-          tags: |
-            ${{ secrets.DOCKERHUB_USERNAME }}/eventmanager-frontend:latest
-            ${{ secrets.DOCKERHUB_USERNAME }}/eventmanager-frontend:${{ github.sha }}
-
-  deploy:
+  deploy-backend:
+    name: Terraform apply - backend (Laptop A)
     needs:
-      - build-and-push-backend
-      - build-and-push-frontend
+      - lint-and-sec
     if: github.ref == 'refs/heads/main'
-    runs-on: self-hosted
-
+    runs-on: [self-hosted, backend-server]
+    env:
+      TF_VAR_backend_image: ${{ secrets.BACKEND_IMAGE }}
+      TF_VAR_frontend_image: ${{ secrets.FRONTEND_IMAGE }}
+      TF_VAR_laptop_a_ip: ${{ secrets.LAPTOP_A_IP }}
     steps:
-      - name: Checkout repository
+      - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Check Kubernetes
-        run: kubectl cluster-info
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.9.8"
 
-      - name: Kubernetes Dry Run
-        run: kubectl apply --dry-run=client -f k8s/
+      - name: Initialize Terraform
+        run: terraform init
 
-      - name: Apply Kubernetes Manifests
-        run: kubectl apply -f k8s/
+      - name: Apply backend and storage modules
+        run: terraform apply -auto-approve -target=module.backend
 
-      - name: Update Backend and Frontend Images
-        env:
-          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-          IMAGE_TAG: ${{ github.sha }}
-        shell: pwsh
-        run: |
-          $backendImage = "$($env:DOCKERHUB_USERNAME)/eventmanager-backend:$($env:IMAGE_TAG)"
-          $frontendImage = "$($env:DOCKERHUB_USERNAME)/eventmanager-frontend:$($env:IMAGE_TAG)"
+  deploy-frontend:
+    name: Terraform apply - frontend (Laptop B)
+    needs:
+      - lint-and-sec
+    if: github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, frontend-server]
+    env:
+      TF_VAR_backend_image: ${{ secrets.BACKEND_IMAGE }}
+      TF_VAR_frontend_image: ${{ secrets.FRONTEND_IMAGE }}
+      TF_VAR_laptop_a_ip: ${{ secrets.LAPTOP_A_IP }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
 
-          kubectl set image deployment/backend-deployment backend=$backendImage
-          kubectl set image deployment/frontend-deployment frontend=$frontendImage
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.9.8"
 
-      - name: Restart Deployments
-        run: kubectl rollout restart deployment/backend-deployment deployment/frontend-deployment
+      - name: Initialize Terraform
+        run: terraform init
 
-      - name: Verify Backend
-        run: kubectl rollout status deployment/backend-deployment --timeout=180s
-
-      - name: Verify Frontend
-        run: kubectl rollout status deployment/frontend-deployment --timeout=180s
+      - name: Apply frontend module
+        run: terraform apply -auto-approve -target=module.frontend

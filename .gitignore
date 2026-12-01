@@ -13,3 +13,13 @@ events.db
 
 .vscode/
 .idea/
+
+# Terraform state, plans and secrets (Lab 7)
+.terraform/
+terraform.tfstate
+*.tfstate
+*.tfstate.backup
+*.tfstate.*
+*.tfvars
+crash.log
+*.tfplan
