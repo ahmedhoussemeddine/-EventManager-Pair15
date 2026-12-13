@@ -44,3 +44,22 @@ variable "api_base_url" {
     error_message = "Set api_base_url to a reachable backend URL."
   }
 }
+
+variable "postgres_user" {
+  description = "PostgreSQL username"
+  type        = string
+  default     = "postgres"
+}
+
+variable "postgres_password" {
+  description = "PostgreSQL password"
+  type        = string
+  sensitive   = true
+  default     = "dbpass123"
+}
+
+variable "postgres_db" {
+  description = "PostgreSQL database name"
+  type        = string
+  default     = "eventsdb"
+}

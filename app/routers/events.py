@@ -1,4 +1,6 @@
+import logging
 from datetime import date
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
@@ -7,6 +9,8 @@ from ..database import get_db
 from ..models import Event
 from ..schemas import Event as EventSchema
 from ..schemas import EventCreate, EventUpdate
+
+logger = logging.getLogger("eventmanager.events")
 
 
 
@@ -75,14 +79,31 @@ def create_event(
     response_model=list[EventSchema]
 )
 def list_events(
-    title: str | None = Query(default=None),
-    db: Session = Depends(get_db)
+    title: Annotated[str | None, Query()] = None,
+    db: Session = Depends(get_db),
+    location: Annotated[str | None, Query()] = None,
+    inject_error: Annotated[bool, Query()] = False,
 ):
+    if inject_error:
+        try:
+            raise RuntimeError("Injected error during load simulation")
+        except RuntimeError as exc:
+            logger.exception("ERROR in GET /events/: %s", exc)
+            raise HTTPException(
+                status_code=500,
+                detail="Simulated internal server error.",
+            ) from exc
+
     query = db.query(Event)
 
     if title:
         query = query.filter(
             Event.title.ilike(f"%{title}%")
+        )
+
+    if location:
+        query = query.filter(
+            Event.location.ilike(f"%{location}%")
         )
 
     return query.order_by(Event.date).all()

@@ -1,16 +1,43 @@
-name: Terraform GitOps Pipeline
+name: Event Manager CI/CD & GitOps Pipeline
 
 on:
   push:
     branches:
       - main
   pull_request:
+    branches:
+      - main
   workflow_dispatch:
+    inputs:
+      deploy_to_runners:
+        description: "Run Terraform & Kubernetes CD jobs on self-hosted runners"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.10
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run unit & integration tests with coverage gate
+        run: pytest -v -m "not e2e" --cov=app --cov-report=term-missing --cov-fail-under=85
+
   lint-and-sec:
     runs-on: ubuntu-latest
     steps:
@@ -38,10 +65,64 @@ jobs:
           terraform init -backend=false
           terraform validate
 
-      - name: Static security scan
+      - name: Static security scan (tfsec)
         run: tfsec .
 
+      - name: Set up Python for Ansible & YAML validation
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+
+      - name: Validate Ansible playbooks and Kubernetes manifests
+        run: |
+          python -m pip install --upgrade pip
+          pip install ansible-core pyyaml
+          ansible-playbook --syntax-check -i playbooks/inventory.ini playbooks/configure_nginx.yml playbooks/seed_database.yml
+          python -c "import yaml, glob; [list(yaml.safe_load_all(open(f, encoding='utf-8'))) for f in glob.glob('k8s/*.yaml')]; print('K8s YAML OK')"
+
+  e2e-selenium:
+    needs:
+      - test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.10
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+
+      - name: Install dependencies and Selenium
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt selenium
+
+      - name: Start backend and frontend servers
+        run: |
+          nohup uvicorn app.main:app --host 127.0.0.1 --port 8000 > backend.log 2>&1 &
+          nohup env PORT=8080 BACKEND_URL=http://127.0.0.1:8000 VITE_API_BASE_URL="" python frontend/server.py > frontend.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8000/health >/dev/null && curl -fsS http://127.0.0.1:8080/index.html >/dev/null; then
+              echo "Services ready"
+              exit 0
+            fi
+            sleep 1
+          done
+          cat backend.log
+          cat frontend.log
+          exit 1
+
+      - name: Run headless Selenium E2E suite
+        env:
+          RUN_E2E: "1"
+          E2E_BASE_URL: http://127.0.0.1:8080
+        run: pytest -v -m e2e
+
   build-and-push-backend:
+    needs:
+      - test
+      - lint-and-sec
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
@@ -68,6 +149,9 @@ jobs:
             ${{ secrets.DOCKERHUB_USERNAME }}/eventmanager-backend:${{ github.sha }}
 
   build-and-push-frontend:
+    needs:
+      - test
+      - lint-and-sec
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
@@ -93,11 +177,36 @@ jobs:
             ${{ secrets.DOCKERHUB_USERNAME }}/eventmanager-frontend:latest
             ${{ secrets.DOCKERHUB_USERNAME }}/eventmanager-frontend:${{ github.sha }}
 
-  deploy-backend:
+  deploy-postgres:
     runs-on: [self-hosted, backend-server]
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && inputs.deploy_to_runners) || vars.ENABLE_SELF_HOSTED_DEPLOY == 'true')
     needs:
       - lint-and-sec
+      - build-and-push-backend
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Prepare persistent Terraform state
+        shell: pwsh
+        run: |
+          $stateDirectory = Join-Path $env:USERPROFILE ".terraform-state"
+          New-Item -ItemType Directory -Force -Path $stateDirectory | Out-Null
+          "TF_STATE_PATH=$(Join-Path $stateDirectory 'eventmanager-backend.tfstate')" >> $env:GITHUB_ENV
+
+      - name: Initialize Terraform
+        shell: pwsh
+        run: terraform init "-backend-config=path=$env:TF_STATE_PATH"
+
+      - name: Deploy PostgreSQL PVC, Secret, Deployment, and Service
+        shell: pwsh
+        run: terraform apply -auto-approve -target=module.postgres
+
+  deploy-backend:
+    runs-on: [self-hosted, backend-server]
+    if: github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && inputs.deploy_to_runners) || vars.ENABLE_SELF_HOSTED_DEPLOY == 'true')
+    needs:
+      - deploy-postgres
       - build-and-push-backend
     env:
       TF_VAR_backend_image: ${{ secrets.DOCKERHUB_USERNAME }}/eventmanager-backend:${{ github.sha }}
@@ -116,13 +225,16 @@ jobs:
         shell: pwsh
         run: terraform init "-backend-config=path=$env:TF_STATE_PATH"
 
-      - name: Deploy backend and SQLite storage
+      - name: Deploy backend and observability stack
         shell: pwsh
-        run: terraform apply -auto-approve -target=module.backend
+        run: |
+          terraform apply -auto-approve -target=module.backend
+          kubectl apply -f k8s/monitoring-namespace.yaml
+          kubectl apply -f k8s/postgres-exporter.yaml -f k8s/nginx-exporter.yaml -f k8s/prometheus-configmap.yaml -f k8s/prometheus-deployment.yaml -f k8s/loki-deployment.yaml -f k8s/promtail-daemonset.yaml -f k8s/grafana-deployment.yaml
 
   deploy-frontend:
     runs-on: [self-hosted, frontend-server]
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && inputs.deploy_to_runners) || vars.ENABLE_SELF_HOSTED_DEPLOY == 'true')
     needs:
       - lint-and-sec
       - build-and-push-frontend

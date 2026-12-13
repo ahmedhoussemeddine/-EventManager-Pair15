@@ -22,3 +22,7 @@ terraform.tfstate.backup
 *.tfstate.backup
 *.tfvars
 *.tfvars.json
+
+# Coverage artifacts
+.coverage
+htmlcov/

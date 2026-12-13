@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Event Manager — Participants</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header>
+    <h1>Event Manager</h1>
+    <nav>
+      <a href="index.html">Event Catalog</a>
+      <a href="create-event.html">Create Event</a>
+      <a href="participants.html" class="active">Participants</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="card">
+      <h2>Register New Participant</h2>
+      <form id="participant-form">
+        <div class="form-group">
+          <label for="name">Full Name</label>
+          <input id="name" name="name" type="text" minlength="2" maxlength="100" required>
+        </div>
+        <div class="form-group">
+          <label for="email">Email Address</label>
+          <input id="email" name="email" type="email" required>
+        </div>
+        <button id="create-participant-btn" type="submit">Add Participant</button>
+      </form>
+      <p id="form-status" class="status" role="status"></p>
+    </section>
+
+    <section class="card">
+      <h2>Participant Roster</h2>
+      <ul id="roster-list" class="clean"></ul>
+    </section>
+  </main>
+
+  <script>
+    const apiBaseUrl = (window.__API_BASE_URL__ || '').replace(/\/$/, '');
+    const formStatus = document.getElementById('form-status');
+    const rosterList = document.getElementById('roster-list');
+
+    async function loadParticipants() {
+      try {
+        const response = await fetch(`${apiBaseUrl}/participants/`);
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const participants = await response.json();
+        if (!participants.length) {
+          rosterList.innerHTML = '<li><span class="meta">No participants registered yet.</span></li>';
+          return;
+        }
+        rosterList.replaceChildren(...participants.map(p => {
+          const li = document.createElement('li');
+          const info = document.createElement('span');
+          info.textContent = `${p.name} — ${p.email}`;
+
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'danger';
+          delBtn.textContent = 'Delete';
+          delBtn.addEventListener('click', () => deleteParticipant(p.id));
+
+          li.append(info, delBtn);
+          return li;
+        }));
+      } catch (error) {
+        formStatus.textContent = `Unable to load participants: ${error.message}`;
+        formStatus.className = 'status error';
+      }
+    }
+
+    async function deleteParticipant(id) {
+      const response = await fetch(`${apiBaseUrl}/participants/${encodeURIComponent(id)}`, {
+        method: 'DELETE'
+      });
+      if (response.ok) {
+        await loadParticipants();
+      }
+    }
+
+    document.getElementById('participant-form').addEventListener('submit', async e => {
+      e.preventDefault();
+      const payload = {
+        name: document.getElementById('name').value.trim(),
+        email: document.getElementById('email').value.trim()
+      };
+      try {
+        const response = await fetch(`${apiBaseUrl}/participants/`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        if (!response.ok) {
+          const err = await response.json().catch(() => ({}));
+          throw new Error(err.detail || `HTTP ${response.status}`);
+        }
+        e.target.reset();
+        formStatus.textContent = 'Participant added.';
+        formStatus.className = 'status success';
+        await loadParticipants();
+      } catch (error) {
+        formStatus.textContent = `Failed to add participant: ${error.message}`;
+        formStatus.className = 'status error';
+      }
+    });
+
+    loadParticipants();
+  </script>
+</body>
+</html>

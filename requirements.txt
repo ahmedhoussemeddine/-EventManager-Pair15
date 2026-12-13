@@ -2,6 +2,9 @@ fastapi
 uvicorn[standard]
 sqlalchemy
 pydantic[email]
+psycopg2-binary
+prometheus-fastapi-instrumentator==6.1.0
+requests
 pytest
 pytest-cov
 httpx

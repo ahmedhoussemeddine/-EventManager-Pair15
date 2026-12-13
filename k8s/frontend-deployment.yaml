@@ -20,7 +20,7 @@ spec:
     spec:
       containers:
         - name: frontend
-          image: eventmanager-pair15-frontend:latest
+          image: ahmedlbd/eventmanager-frontend:latest
           imagePullPolicy: IfNotPresent
 
           ports:

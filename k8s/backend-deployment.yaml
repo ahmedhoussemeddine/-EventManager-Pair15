@@ -26,7 +26,7 @@ spec:
       containers:
         - name: backend
 
-          image: eventmanager-pair15-backend:v2
+          image: ahmedlbd/eventmanager-backend:latest
           imagePullPolicy: IfNotPresent
 
           ports:
@@ -35,6 +35,23 @@ spec:
           env:
             - name: SQLITE_DATA_DIR
               value: /data
+            - name: POSTGRES_HOST
+              value: postgres-service
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-secret
+                  key: POSTGRES_USER
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-secret
+                  key: POSTGRES_PASSWORD
+            - name: POSTGRES_DB
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-secret
+                  key: POSTGRES_DB
 
           livenessProbe:
             httpGet:

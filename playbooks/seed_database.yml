@@ -1,0 +1,43 @@
+---
+- name: Seed Initial Events and Participants in PostgreSQL
+  hosts: backend
+  gather_facts: false
+  vars:
+    kube_namespace: default
+    postgres_db: eventsdb
+    postgres_user: postgres
+
+  tasks:
+    - name: Wait for PostgreSQL pod to become ready
+      ansible.builtin.command: >
+        kubectl wait --namespace {{ kube_namespace }}
+        --for=condition=ready pod -l app=postgres --timeout=120s
+      changed_when: false
+
+    - name: Wait for backend deployment rollout
+      ansible.builtin.command: >
+        kubectl rollout status deployment/backend-deployment
+        --namespace {{ kube_namespace }} --timeout=120s
+      changed_when: false
+
+    - name: Insert seed events into PostgreSQL idempotently
+      ansible.builtin.shell: |
+        kubectl exec -n {{ kube_namespace }} deploy/postgres-deployment -- psql -U {{ postgres_user }} -d {{ postgres_db }} -c "
+        INSERT INTO events (title, description, date, location, capacity)
+        SELECT 'DevOps Summit 2026', 'Annual cloud-native & GitOps conference', '2030-06-15', 'Constantine', 250
+        WHERE NOT EXISTS (SELECT 1 FROM events WHERE title = 'DevOps Summit 2026');
+
+        INSERT INTO events (title, description, date, location, capacity)
+        SELECT 'Cybersecurity Workshop', 'Hands-on Kubernetes and IaC hardening', '2030-09-20', 'Algiers', 100
+        WHERE NOT EXISTS (SELECT 1 FROM events WHERE title = 'Cybersecurity Workshop');
+        "
+      changed_when: true
+
+    - name: Insert seed participant into PostgreSQL idempotently
+      ansible.builtin.shell: |
+        kubectl exec -n {{ kube_namespace }} deploy/postgres-deployment -- psql -U {{ postgres_user }} -d {{ postgres_db }} -c "
+        INSERT INTO participants (name, email)
+        VALUES ('Alice Dev', 'alice@example.com')
+        ON CONFLICT (email) DO NOTHING;
+        "
+      changed_when: true

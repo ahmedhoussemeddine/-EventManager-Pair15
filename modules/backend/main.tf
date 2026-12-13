@@ -35,6 +35,11 @@ resource "kubernetes_deployment" "backend_deployment" {
         labels = {
           app = "backend"
         }
+        annotations = {
+          "prometheus.io/scrape" = "true"
+          "prometheus.io/port"   = "8000"
+          "prometheus.io/path"   = "/metrics"
+        }
       }
 
       spec {
@@ -60,6 +65,41 @@ resource "kubernetes_deployment" "backend_deployment" {
           env {
             name  = "SQLITE_DATA_DIR"
             value = "/app/data"
+          }
+
+          env {
+            name  = "POSTGRES_HOST"
+            value = var.postgres_host
+          }
+
+          env {
+            name = "POSTGRES_USER"
+            value_from {
+              secret_key_ref {
+                name = var.postgres_secret_name
+                key  = "POSTGRES_USER"
+              }
+            }
+          }
+
+          env {
+            name = "POSTGRES_PASSWORD"
+            value_from {
+              secret_key_ref {
+                name = var.postgres_secret_name
+                key  = "POSTGRES_PASSWORD"
+              }
+            }
+          }
+
+          env {
+            name = "POSTGRES_DB"
+            value_from {
+              secret_key_ref {
+                name = var.postgres_secret_name
+                key  = "POSTGRES_DB"
+              }
+            }
           }
 
           resources {

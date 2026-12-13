@@ -196,6 +196,7 @@ def test_list_events_returns_all_and_filtered(db_session, sample_event_dict):
 
     assert len(list_events(None, db_session)) == 2
     assert len(list_events("python", db_session)) == 1
+    assert len(list_events(None, db_session, location="algiers")) == 1
 
 
 def test_get_event_success_and_missing(db_session, sample_event_dict):

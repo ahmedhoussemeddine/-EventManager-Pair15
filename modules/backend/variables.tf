@@ -11,3 +11,13 @@ variable "backend_namespace" {
   type    = string
   default = "default"
 }
+
+variable "postgres_host" {
+  type    = string
+  default = "postgres-service"
+}
+
+variable "postgres_secret_name" {
+  type    = string
+  default = "postgres-secret"
+}

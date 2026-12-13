@@ -442,3 +442,53 @@ terraform destroy -auto-approve -target=module.frontend
 ```
 
 Verify teardown with `kubectl get pods,services,pvc`.
+
+## 13. Enterprise PostgreSQL, Multi-Page UI, Ansible & E2E Testing (Lab 8)
+
+### PostgreSQL Migration & Multi-Page Frontend
+
+* `app/database.py` supports PostgreSQL via `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_HOST`, and `POSTGRES_DB` (falling back to SQLite for isolated local/unit testing).
+* `modules/postgres/` provisions `postgres-secret`, `postgres-pvc` (`1Gi` RWO), `postgres-deployment` (`postgres:15-alpine`), and `postgres-service` (`ClusterIP:5432`).
+* `frontend/public/` provides the four-page web interface (`index.html`, `create-event.html`, `event-details.html`, `participants.html`).
+* `docker-compose.yml` links `postgres`, `backend`, and `frontend` with persistent `postgres_data` storage.
+
+### Ansible Configuration Management & Database Seeding
+
+```bash
+ansible-playbook -i playbooks/inventory.ini playbooks/configure_nginx.yml
+ansible-playbook -i playbooks/inventory.ini playbooks/seed_database.yml
+```
+
+### Automated E2E Testing (Pytest + Selenium)
+
+```bash
+RUN_E2E=1 E2E_BASE_URL=http://localhost pytest -v -m e2e
+```
+
+### Lab 8 Reflection Answers
+
+* **Q1 (PVC Volume Management):** The `PersistentVolumeClaim` (`postgres-pvc`) decouples storage from pod lifecycles. If the PostgreSQL pod crashes, restarts, or rolls out during CI/CD, Kubernetes re-attaches the same `PersistentVolume` to the replacement pod, preserving `/var/lib/postgresql/data`.
+* **Q2 (IaC vs. Config Management):** Terraform HCL declaratively manages infrastructure state (Kubernetes Secrets, PVCs, Deployments, Services) with drift detection and lifecycle graphs, whereas Ansible handles procedural configuration management and runtime operational tasks (Nginx config, firewall rules, DB seeding).
+* **Q3 (Reverse Proxy & Networking):** Serving the frontend and proxying `/events/` and `/participants/` through the same Nginx origin (`http://localhost`) keeps browser requests same-origin, eliminating cross-origin preflight failures while keeping the backend internal.
+* **Q4 (Test Automation Integration):** Combining `pytest` with Selenium WebDriver validates the full browser → Nginx/gateway → FastAPI → PostgreSQL flow end-to-end across real DOM elements and HTTP requests.
+* **Q5 (Operational Automation):** Ansible can rotate or update Nginx reverse-proxy rules without rebuilding images, apply host firewall rules (`ufw`), and execute idempotent database seeding or health verification tasks against running pods/hosts.
+
+## 14. Observability & PLG Stack (Lab 9)
+
+* FastAPI is instrumented via `prometheus-fastapi-instrumentator` exposing `/metrics`.
+* `k8s/monitoring-namespace.yaml`, `k8s/postgres-exporter.yaml`, `k8s/nginx-exporter.yaml`, `k8s/prometheus-configmap.yaml`, `k8s/prometheus-deployment.yaml`, `k8s/loki-deployment.yaml`, `k8s/promtail-daemonset.yaml`, and `k8s/grafana-deployment.yaml` deploy Prometheus, Loki, Promtail, and Grafana with RED Method dashboards and `HighErrorRate` alerts.
+* Load & incident simulation:
+
+```bash
+python tests/simulate_load.py --target http://localhost/events/ --rate 50 --inject-errors
+```
+
+## 15. CI/CD Pipeline Triggers
+
+The workflow in `.github/workflows/devops-pipeline.yml` runs on every push/PR to `main`:
+1. `test`: Unit & integration tests with `pytest --cov=app --cov-fail-under=85`.
+2. `lint-and-sec`: `terraform fmt`, `terraform validate`, `tfsec .`, Ansible syntax checks, and Kubernetes YAML validation.
+3. `e2e-selenium`: Headless Chrome Selenium E2E suite against live backend + frontend processes.
+4. `build-and-push-backend` & `build-and-push-frontend`: Build and push images to Docker Hub (`ahmedlbd/eventmanager-backend` & `ahmedlbd/eventmanager-frontend`) on `main`.
+5. `deploy-postgres`, `deploy-backend`, `deploy-frontend`: Self-hosted runner GitOps deployment when `ENABLE_SELF_HOSTED_DEPLOY=true` repository variable is set or triggered via `workflow_dispatch` (`deploy_to_runners: true`).
+

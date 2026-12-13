@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Event Manager — Event Details</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header>
+    <h1>Event Manager</h1>
+    <nav>
+      <a href="index.html">Event Catalog</a>
+      <a href="create-event.html">Create Event</a>
+      <a href="participants.html">Participants</a>
+    </nav>
+  </header>
+
+  <main>
+    <p id="status" class="status" role="status"></p>
+
+    <section id="event-card" class="card" hidden>
+      <h2 id="event-title"></h2>
+      <p id="event-meta" class="meta"></p>
+      <p id="event-desc"></p>
+      <button id="delete-event-btn" class="danger" type="button">Delete Event</button>
+    </section>
+
+    <section id="attendees-card" class="card" hidden>
+      <h3>Registered Participants</h3>
+      <ul id="participant-list" class="clean"></ul>
+
+      <form id="register-form" class="toolbar" style="margin-top: 1rem;">
+        <select id="participant-select" required></select>
+        <button type="submit">Register Participant</button>
+      </form>
+      <p id="reg-status" class="status" role="status"></p>
+    </section>
+  </main>
+
+  <script>
+    const apiBaseUrl = (window.__API_BASE_URL__ || '').replace(/\/$/, '');
+    const params = new URLSearchParams(window.location.search);
+    const eventId = params.get('id');
+    const statusEl = document.getElementById('status');
+
+    async function loadDetails() {
+      if (!eventId) {
+        statusEl.textContent = 'No event ID specified. Select an event from the catalog.';
+        statusEl.className = 'status error';
+        return;
+      }
+
+      try {
+        const [eventRes, attendeesRes, allParticipantsRes] = await Promise.all([
+          fetch(`${apiBaseUrl}/events/${encodeURIComponent(eventId)}`),
+          fetch(`${apiBaseUrl}/events/${encodeURIComponent(eventId)}/participants`),
+          fetch(`${apiBaseUrl}/participants/`)
+        ]);
+
+        if (!eventRes.ok) {
+          throw new Error(`Event not found (HTTP ${eventRes.status})`);
+        }
+
+        const event = await eventRes.json();
+        const attendees = attendeesRes.ok ? await attendeesRes.json() : [];
+        const allParticipants = allParticipantsRes.ok ? await allParticipantsRes.json() : [];
+
+        document.getElementById('event-title').textContent = event.title;
+        document.getElementById('event-meta').textContent = `${event.location} • ${event.date} • Capacity: ${attendees.length}/${event.capacity}`;
+        document.getElementById('event-desc').textContent = event.description || 'No description provided.';
+        document.getElementById('event-card').hidden = false;
+        document.getElementById('attendees-card').hidden = false;
+
+        const listEl = document.getElementById('participant-list');
+        if (!attendees.length) {
+          listEl.innerHTML = '<li><span class="meta">No participants registered yet.</span></li>';
+        } else {
+          listEl.replaceChildren(...attendees.map(p => {
+            const li = document.createElement('li');
+            li.textContent = `${p.name} (${p.email})`;
+            return li;
+          }));
+        }
+
+        const selectEl = document.getElementById('participant-select');
+        selectEl.replaceChildren(...allParticipants.map(p => {
+          const opt = document.createElement('option');
+          opt.value = p.id;
+          opt.textContent = `${p.name} (${p.email})`;
+          return opt;
+        }));
+      } catch (error) {
+        statusEl.textContent = error.message;
+        statusEl.className = 'status error';
+      }
+    }
+
+    document.getElementById('register-form').addEventListener('submit', async e => {
+      e.preventDefault();
+      const regStatus = document.getElementById('reg-status');
+      const participantId = document.getElementById('participant-select').value;
+      if (!participantId) return;
+
+      try {
+        const response = await fetch(
+          `${apiBaseUrl}/events/${encodeURIComponent(eventId)}/register/${encodeURIComponent(participantId)}`,
+          { method: 'POST' }
+        );
+        if (!response.ok) {
+          const err = await response.json().catch(() => ({}));
+          throw new Error(err.detail || `HTTP ${response.status}`);
+        }
+        regStatus.textContent = 'Participant registered.';
+        regStatus.className = 'status success';
+        await loadDetails();
+      } catch (error) {
+        regStatus.textContent = `Registration failed: ${error.message}`;
+        regStatus.className = 'status error';
+      }
+    });
+
+    document.getElementById('delete-event-btn').addEventListener('click', async () => {
+      try {
+        const response = await fetch(`${apiBaseUrl}/events/${encodeURIComponent(eventId)}`, {
+          method: 'DELETE'
+        });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        window.location.href = 'index.html';
+      } catch (error) {
+        statusEl.textContent = `Unable to delete event: ${error.message}`;
+        statusEl.className = 'status error';
+      }
+    });
+
+    loadDetails();
+  </script>
+</body>
+</html>
